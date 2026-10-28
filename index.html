@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#fbeee9" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Cpath d=%22M40 6a26 26 0 1 0 18 40A22 22 0 0 1 40 6Z%22 fill=%22%23e2728b%22/%3E%3C/svg%3E" />
+    <title>תשעה ירחים</title>
+    <meta name="description" content="סימולציית הריון: הבטן, הרחם והעובר שבוע אחר שבוע" />
+    <style>html, body { margin: 0; background: #fbeee9; }</style>
+  </head>
+  <body data-view="womb" class="gl-loading">
+    <canvas id="gl"></canvas>
+    <div id="gl-status"><span class="ld">טוענים את הסימולציה…</span><span class="lost">הגרפיקה מתאפסת…</span></div>
+
+    <header id="topbar">
+      <div class="brand"><span class="brand-moon"></span><span>תשעה ירחים</span></div>
+      <button id="btn-profile" class="pill-btn" type="button"></button>
+    </header>
+
+    <div id="stage">
+      <nav class="tabs" role="tablist" aria-label="תצוגה">
+        <button role="tab" data-view="belly">הבטן</button>
+        <button role="tab" data-view="womb">ברחם</button>
+        <button role="tab" data-view="scan">אולטרסאונד</button>
+      </nav>
+
+      <div class="tools" data-for="womb">
+        <div class="seg" role="radiogroup" aria-label="מראה">
+          <button data-look="natural">טבעי</button>
+          <button data-look="hd">צבעוני HD</button>
+        </div>
+      </div>
+      <div class="tools" data-for="belly">
+        <label class="xray"><span>הצצה פנימה</span><input id="xray" type="range" min="0" max="1" step="0.01" value="0.65" /></label>
+      </div>
+      <div class="tools" data-for="scan">
+        <div class="seg" role="radiogroup" aria-label="מישור סריקה">
+          <button data-preset="profile">פרופיל</button>
+          <button data-preset="head">ראש</button>
+          <button data-preset="chest">לב</button>
+        </div>
+      </div>
+
+      <div class="side-actions">
+        <button id="btn-sound" class="round-btn" type="button" aria-label="השמעת דופק"></button>
+        <button id="btn-snap" class="round-btn" type="button" aria-label="שמירת תמונה"></button>
+        <button id="btn-reset" class="round-btn" type="button" aria-label="איפוס מבט"></button>
+      </div>
+
+      <div id="hud">
+        <div id="hr" class="chip"><span class="beat"></span><b>140</b><small>פעימות לדקה</small></div>
+        <div id="scale" class="scale"><i></i><span>1 ס״מ</span></div>
+      </div>
+      <div id="scan-overlay" aria-hidden="true"></div>
+      <div id="hint"></div>
+    </div>
+
+    <aside id="sheet" aria-label="מידע על השבוע">
+      <div class="grab" id="grab"><span></span></div>
+      <div class="sheet-scroll" id="sheet-scroll">
+        <section class="week-head">
+          <div class="week-line">
+            <div class="week-big"><span class="lbl">שבוע</span><b id="wk-num">20</b><small id="wk-days"></small></div>
+            <div class="week-meta"><div id="wk-tri"></div><div id="wk-month"></div></div>
+          </div>
+          <div class="progress" aria-hidden="true"><i id="wk-prog"></i></div>
+          <div id="wk-due" class="due"></div>
+        </section>
+
+        <section class="timeline">
+          <input id="slider" type="range" min="1" max="42" step="0.142857" value="20" aria-label="בחירת שבוע" />
+          <div class="ticks"><span>1</span><span>13</span><span>27</span><span>40</span></div>
+          <div class="tl-row">
+            <span class="tl-label" id="tl-label"></span>
+            <button id="btn-today" class="link-btn" type="button"></button>
+          </div>
+        </section>
+
+        <section class="card size-card">
+          <div class="fruit" id="fruit"></div>
+          <div class="size-text">
+            <div class="size-title">בגודל של <b id="fruit-name"></b></div>
+            <div class="stats">
+              <div><small>אורך</small><b id="st-len"></b><em id="st-len-note"></em></div>
+              <div><small>משקל</small><b id="st-wt"></b></div>
+              <div><small>דופק</small><b id="st-hr"></b></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3><span class="ic" data-icon="baby"></span><span id="wk-title"></span></h3>
+          <p id="txt-baby"></p>
+          <div class="tags" id="tags"></div>
+        </section>
+        <section class="card">
+          <h3><span class="ic" data-icon="mom"></span>מה קורה אצלך</h3>
+          <p id="txt-mom"></p>
+        </section>
+        <section class="card tip">
+          <h3><span class="ic" data-icon="tip"></span>טיפ לשבוע</h3>
+          <p id="txt-tip"></p>
+        </section>
+        <section class="card">
+          <h3><span class="ic" data-icon="steth"></span>בדיקות בתקופה הזו</h3>
+          <ul class="tests" id="tests"></ul>
+        </section>
+        <section class="card dates" id="dates-card">
+          <h3><span class="ic" data-icon="calendar"></span>התאריכים שלך</h3>
+          <dl id="dates"></dl>
+          <button id="btn-edit" class="ghost-btn" type="button"></button>
+        </section>
+        <p class="disclaimer">המידע והדמיות הם כלליים ומבוססים על ממוצעים. כל הריון שונה, והמידע אינו מחליף מעקב וייעוץ רפואי.</p>
+      </div>
+    </aside>
+
+    <div id="onboard" class="modal" hidden>
+      <form class="modal-card" id="ob-form" novalidate>
+        <div class="ob-art"></div>
+        <h1>ברוכה הבאה ל<span>תשעה ירחים</span></h1>
+        <p class="lead">הזיני את התאריך של היום הראשון בווסת האחרונה, ונחשב את שבוע ההריון ואת תאריך הלידה המשוער. אחר כך תוכלי לראות איך העובר נראה עכשיו, בתוך הרחם.</p>
+        <div class="ob-switch" role="radiogroup">
+          <button type="button" data-mode="lmp" class="on">וסת אחרונה</button>
+          <button type="button" data-mode="edd">תאריך לידה משוער</button>
+        </div>
+        <label class="field" id="f-lmp"><span>היום הראשון של הווסת האחרונה</span><input type="date" id="in-lmp" /></label>
+        <label class="field" id="f-edd" hidden><span>תאריך הלידה המשוער</span><input type="date" id="in-edd" /></label>
+        <label class="field" id="f-cycle"><span>אורך מחזור ממוצע</span>
+          <select id="in-cycle"></select>
+        </label>
+        <p class="err" id="ob-err" role="alert"></p>
+        <button class="primary" type="submit">יאללה, מתחילות</button>
+        <button class="ghost-btn" type="button" id="ob-explore">רק להציץ, בלי תאריך</button>
+        <p class="fine">הנתונים נשמרים רק במכשיר שלך.</p>
+      </form>
+    </div>
+
+    <div id="toast" role="status"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
