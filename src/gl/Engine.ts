@@ -4,10 +4,12 @@ import common from './shaders/common.glsl?raw';
 import fetusGlsl from './shaders/fetus.glsl?raw';
 import sacGlsl from './shaders/sac.glsl?raw';
 import wombFrag from './shaders/womb.frag.glsl?raw';
-import motherFrag from './shaders/mother.frag.glsl?raw';
+import bellyBgFrag from './shaders/bellyBg.frag.glsl?raw';
 import scanFrag from './shaders/us2d.frag.glsl?raw';
 import { FetusRig, growth } from './FetusRig';
 import { Governor } from './Governor';
+import { lin } from './lin';
+import { BabySwitch, BabyLayer, MotherLayer } from './SceneMeshes';
 
 export type View = 'belly' | 'womb' | 'scan';
 export type Look = 'natural' | 'hd';
@@ -20,17 +22,7 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
 
-/** Linear interpolation through [week, value] keys. */
-export function lin(w: number, keys: [number, number][]) {
-  if (w <= keys[0][0]) return keys[0][1];
-  for (let i = 1; i < keys.length; i++) {
-    if (w <= keys[i][0]) {
-      const [w0, v0] = keys[i - 1], [w1, v1] = keys[i];
-      return v0 + ((v1 - v0) * (w - w0)) / (w1 - w0);
-    }
-  }
-  return keys[keys.length - 1][1];
-}
+export { lin };
 
 /** Crown-rump length in cm (the model's unit length) */
 export const crlCm = (w: number) => lin(w, [[4.2, 0.07], [5, 0.2], [6, 0.45], [7, 1.0], [8, 1.6], [9, 2.3], [10, 3.1], [11, 4.1], [12, 5.4], [13, 6.7], [14, 8.0], [15, 9.3], [16, 10.8], [17, 12], [18, 13.2], [19, 14.3], [20, 16.4], [24, 21], [28, 25], [32, 29], [36, 32.5], [40, 35], [42, 35.5]]);
@@ -44,14 +36,24 @@ export function stageOf(w: number) {
 
 interface CamState { pos: THREE.Vector3; target: THREE.Vector3 }
 
+/** The belly view's camera (cm; the pubic bone is at y = 0): her from the head to the thighs, a little from the side */
+const BELLY_HOME: [number, number, number] = [190, 48, 98];
+const BELLY_TARGET: [number, number, number] = [0, 30, 5];
+
 export class Engine {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(32, 1, 0.01, 1000);
   readonly controls: OrbitControls;
   readonly rig = new FetusRig();
   private scene = new THREE.Scene();
+  /** the mother, drawn after everything else with a fresh depth buffer */
+  private motherScene = new THREE.Scene();
   private quad: THREE.Mesh;
   private particles: THREE.Points;
+  readonly babies = new BabySwitch();
+  private wombBaby: BabyLayer;
+  private bellyBaby: BabyLayer;
+  private mother: MotherLayer;
   private mats: Record<View | 'early', THREE.ShaderMaterial>;
   private compiled = new Set<THREE.Material>();
   private compiling = new Set<THREE.Material>();
@@ -66,6 +68,7 @@ export class Engine {
   private camStates: Record<'belly' | 'womb', CamState>;
   private last = performance.now();
   private t = 0;
+  private lastT = 0;
   private cssW = 1;
   private cssH = 1;
 
@@ -86,7 +89,8 @@ export class Engine {
   onFrame?: () => void;
 
   constructor(private canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+    // the stencil marks the mother's silhouette, so the uterus and baby inside never show outside her
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: true, powerPreference: 'high-performance' });
     this.renderer.autoClear = true;
     const mobile = matchMedia('(pointer: coarse)').matches;
     this.governor = new Governor(this.renderer.getContext() as WebGL2RenderingContext, mobile);
@@ -130,6 +134,7 @@ export class Engine {
       uStage: { value: 3 },
       uZero: { value: 0 },
       uStageT: { value: 1 },
+      uFetusVis: { value: new THREE.Vector2(0, 1.01) },
     };
     this.shared = { ...this.rig.u, ...sharedU } as unknown as Record<string, THREE.IUniform>;
 
@@ -153,26 +158,8 @@ export class Engine {
     this.mats = {
       womb: make(wombFrag, wombU, [fetusGlsl, sacGlsl]),
       early: make(wombFrag, wombU, [fetusGlsl, sacGlsl], 1),
-      belly: make(motherFrag, {
-        uUterusC: { value: new THREE.Vector3() },
-        uUterusR: { value: new THREE.Vector3(1, 1, 1) },
-        uBellyC: { value: new THREE.Vector3() },
-        uBellyR: { value: new THREE.Vector3(1, 1, 1) },
-        uNavel: { value: new THREE.Vector3() },
-        uOutie: { value: 0 },
-        uLinea: { value: 0 },
-        uFetM: { value: new THREE.Matrix3() },
-        uFetC: { value: new THREE.Vector3() },
-        uFetS: { value: 1 },
-        uArmS: { value: [new THREE.Vector4(), new THREE.Vector4()] },
-        uArmE: { value: [new THREE.Vector4(), new THREE.Vector4()] },
-        uArmW: { value: [new THREE.Vector4(), new THREE.Vector4()] },
-        uHandMM: { value: [new THREE.Matrix3(), new THREE.Matrix3()] },
-        uHeadMM: { value: new THREE.Matrix3() },
-        uXray: { value: 0.65 },
-        uPlacDir: { value: new THREE.Vector3(0, 0.7, -0.7).normalize() },
-        uKey: { value: new THREE.Vector3(0.65, 0.75, 0.9) },
-      }, [fetusGlsl]),
+      // the belly view's backdrop; the mother and what's inside her are meshes
+      belly: make(bellyBgFrag, {}, []),
       scan: make(scanFrag, {
         uApex: { value: new THREE.Vector2() },
         uRadPx: { value: 100 },
@@ -190,13 +177,27 @@ export class Engine {
       }, [fetusGlsl, sacGlsl]),
     };
 
+    // the backdrop writes no depth, so the meshes in front of it test against nothing
+    this.mats.belly.depthWrite = false;
+
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
     this.quad = new THREE.Mesh(geo, this.mats.womb);
     this.quad.frustumCulled = false;
+    this.quad.renderOrder = -2;
     this.scene.add(this.quad);
     this.particles = makeParticles();
     this.scene.add(this.particles);
+
+    const meshU = { uLight: wombU.uLight, uMode: wombU.uMode, uRes: sharedU.uRes, uTime: sharedU.uTime, uZero: sharedU.uZero };
+    this.wombBaby = new BabyLayer(meshU, 0);
+    this.scene.add(this.wombBaby.group);
+    this.mother = new MotherLayer({ uRes: sharedU.uRes, uTime: sharedU.uTime, uZero: sharedU.uZero });
+    this.bellyBaby = new BabyLayer({ ...meshU, uLight: this.mother.u.uKey }, 1, true);
+    this.scene.add(this.mother.stencil, this.mother.inner, this.bellyBaby.group);
+    this.motherScene.add(this.mother.mesh);
+    // fetch her while the first shader compiles
+    this.mother.load();
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -204,7 +205,7 @@ export class Engine {
     this.controls.enablePan = false;
     this.camStates = {
       womb: { pos: new THREE.Vector3(0.95, 0.3, 1.6), target: new THREE.Vector3() },
-      belly: { pos: new THREE.Vector3(172, 38, 70), target: new THREE.Vector3(0, 33, 5) },
+      belly: { pos: new THREE.Vector3(...BELLY_HOME), target: new THREE.Vector3(...BELLY_TARGET) },
     };
     this.applyCam();
   }
@@ -223,7 +224,7 @@ export class Engine {
 
   resetCamera() {
     if (this.view === 'womb') this.camStates.womb.pos.copy(this.wombHome());
-    if (this.view === 'belly') this.camStates.belly.pos.set(172, 38, 70);
+    if (this.view === 'belly') this.camStates.belly.pos.set(...BELLY_HOME);
     this.applyCam();
   }
 
@@ -251,7 +252,7 @@ export class Engine {
       c.enableZoom = true;
     } else {
       c.minDistance = 55;
-      c.maxDistance = 280;
+      c.maxDistance = 380;
       c.minPolarAngle = 0.9;
       c.maxPolarAngle = 2.0;
     }
@@ -282,9 +283,26 @@ export class Engine {
     if (!this.useReadyMaterial()) return;
     this.update();
     this.governor.begin(now);
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
     this.governor.end();
     this.onFrame?.();
+  }
+
+  /** The view needs a model that hasn't arrived yet (the womb falls back on the ray-marched baby instead). */
+  get waitingForModel() {
+    return this.view === 'belly' && !this.mother.ready;
+  }
+
+  private draw() {
+    const r = this.renderer;
+    r.render(this.scene, this.camera);
+    if (this.view === 'belly' && this.mother.ready) {
+      // she covers whatever is inside her, except where the x-ray fades her skin
+      r.autoClear = false;
+      r.clearDepth();
+      r.render(this.motherScene, this.camera);
+      r.autoClear = true;
+    }
   }
 
   /** Render immediately (for snapshots). With a time, jumps the animation clock there first (for checks). */
@@ -292,7 +310,7 @@ export class Engine {
     if (time !== undefined) this.t = time;
     if (this.lost || !this.useReadyMaterial()) return false;
     this.update();
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
     return true;
   }
 
@@ -303,7 +321,7 @@ export class Engine {
         this.t += 1 / 30;
         this.update();
         this.governor.begin(performance.now());
-        this.renderer.render(this.scene, this.camera);
+        this.draw();
         this.governor.end();
       }
       await new Promise(r => setTimeout(r, 40));
@@ -349,6 +367,8 @@ export class Engine {
         this.loading = false;
         this.onReady?.();
         this.prewarm();
+        // the baby stages arrive nearest-week first
+        void this.babies.preloadAll(this.week);
       }
       return true;
     }
@@ -374,6 +394,18 @@ export class Engine {
     this.rig.update(Math.max(w, 4.2), this.t);
     this.info.bpm = this.rig.state.bpm;
     this.info.pulse = this.rig.state.heartPulse;
+    const dt = THREE.MathUtils.clamp(this.t - this.lastT, 0, 1);
+    this.lastT = this.t;
+    this.babies.update(w, dt);
+    // the meshes float with the rig's drift, with a slow sway and breathing of their own
+    const bg = this.wombBaby.group;
+    bg.quaternion.copy(this.rig.state.rot).multiply(new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0.03 * Math.sin(this.t * 0.21), 0.05 * Math.sin(this.t * 0.13), 0.02 * Math.sin(this.t * 0.17))));
+    bg.scale.setScalar(1 + 0.004 * Math.sin(this.t * 1.3));
+    this.wombBaby.update(this.babies);
+    this.bellyBaby.update(this.babies);
+    // the ray-marched embryo takes the pixels the meshes leave
+    (this.shared.uFetusVis.value as THREE.Vector2).set(...this.babies.range(-1));
 
     const U = this.shared;
     U.uTime.value = this.t;
@@ -404,6 +436,9 @@ export class Engine {
     U.uPixAng.value = (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) / Math.max(1, H * px);
 
     this.particles.visible = this.view === 'womb' && stage === 3;
+    this.wombBaby.group.visible = this.view === 'womb' && stage === 3;
+    const belly = this.view === 'belly';
+    this.mother.stencil.visible = this.mother.inner.visible = this.bellyBaby.group.visible = belly && this.mother.ready;
     if (this.view === 'womb') this.updateWomb();
     else if (this.view === 'belly') this.updateBelly(w);
     else this.updateScan(w, stage);
@@ -413,9 +448,18 @@ export class Engine {
     pm.uniforms.uHd.value = this.look === 'hd' ? 1 : 0;
   }
 
+  /** What the cord, yolk sac and amnion fit around: the rig's body, or the baby mesh while one is showing. */
+  private fetusFrame() {
+    const st = this.rig.state;
+    const b = this.view === 'womb' ? this.babies.main() : undefined;
+    if (!b) return st;
+    const q = this.wombBaby.group.quaternion;
+    return { navel: b.navel.clone().applyQuaternion(q), navelDir: b.navelDir.clone().applyQuaternion(q), centre: new THREE.Vector3(), extent: b.extent };
+  }
+
   private updateSac(w: number, stage: number, stageT: number) {
     const U = this.shared;
-    const st = this.rig.state;
+    const st = this.fetusFrame();
     if (stage < 3) {
       this.info.cmPerUnit = stage < 2 ? 0.0167 : 0.028;
       U.uWall.value.set(0, 0, 0, stage < 2 ? 2.6 : 2.4);
@@ -530,79 +574,24 @@ export class Engine {
   }
 
   private updateBelly(w: number) {
-    const m = this.mats.belly.uniforms;
     const s = THREE.MathUtils.smoothstep(w, 4, 14);
     const Lu = lin(w, [[0, 7.5], [8, 9], [12, 11], [16, 14], [20, 19], [24, 23], [28, 27], [32, 30], [36, 33], [38, 33.5], [40, 32.5], [42, 32.5]]);
     const ry = Lu / 2;
-    const rx = ry * THREE.MathUtils.lerp(0.66, 0.82, s);
+    // a little narrower than it is deep late on, so it stays inside her waist
+    const rx = ry * THREE.MathUtils.lerp(0.66, 0.76, s);
     const rz = ry * THREE.MathUtils.lerp(0.45, 0.78, s);
     const drop = lin(w, [[36, 0], [39, 2]]);
     const uc = new THREE.Vector3(0, 1.5 - drop + ry, -6 + rz);
-    (m.uUterusC.value as THREE.Vector3).copy(uc);
-    (m.uUterusR.value as THREE.Vector3).set(rx, ry, rz);
-    const bc = uc.clone().add(new THREE.Vector3(0, -0.5, 0.8));
-    const br = new THREE.Vector3(rx + 2.2, ry + 2.2, rz + 2.2);
-    (m.uBellyC.value as THREE.Vector3).copy(bc);
-    (m.uBellyR.value as THREE.Vector3).copy(br);
-    const frontZ = (x: number, y: number) => {
-      const base = -2.5 + 9 * Math.sqrt(Math.max(0, 1 - ((y - 19) / 11) ** 2 - (x / 12.5) ** 2));
-      const k = 1 - ((y - bc.y) / br.y) ** 2 - ((x - bc.x) / br.x) ** 2;
-      const belly = k > 0 ? bc.z + br.z * Math.sqrt(k) : -99;
-      return Math.max(base, belly);
-    };
-    const ny = 18 + 2.5 * s;
-    (m.uNavel.value as THREE.Vector3).set(0, ny, frontZ(0, ny) - 0.2);
-    m.uOutie.value = lin(w, [[24, 0], [30, 0.6], [36, 1]]);
-    m.uLinea.value = lin(w, [[14, 0], [22, 1]]);
-    m.uXray.value = this.xray;
+    this.mother.update(uc, new THREE.Vector3(rx, ry, rz), this.xray);
 
-    // the fetus at its real size: head up early, head down from about week 32
+    // the baby at its real size: head up early, head down from about week 32
     const fs = Math.min(crlCm(Math.max(w, 4.2)), Lu * 0.95);
     const qBreech = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15, Math.PI + 0.5, 0));
     const qHeadDown = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - 0.25, 0.35, 0));
-    const q = qBreech.clone().slerp(qHeadDown, THREE.MathUtils.smoothstep(w, 25, 33));
-    const R = new THREE.Matrix3().setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(q));
-    (m.uFetM.value as THREE.Matrix3).copy(R).transpose();
-    const fc = this.rig.state.centre.clone().applyQuaternion(q).multiplyScalar(-fs).add(uc);
-    (m.uFetC.value as THREE.Vector3).copy(fc);
-    m.uFetS.value = fs;
-
-    // arms: one hand over the top of the bump, one under it
-    const handsOn = (side: number, y: number, x: number, dir: THREE.Vector3, i: number) => {
-      const z = frontZ(x, y);
-      const e = 0.3;
-      const nrm = new THREE.Vector3(-(frontZ(x + e, y) - frontZ(x - e, y)) / (2 * e), -(frontZ(x, y + e) - frontZ(x, y - e)) / (2 * e), 1).normalize();
-      const palm = new THREE.Vector3(x, y, z).addScaledVector(nrm, 1.4);
-      const yAx = dir.clone().addScaledVector(nrm, -dir.dot(nrm)).normalize();
-      const wrist = palm.clone().addScaledVector(yAx, -7);
-      const sh = new THREE.Vector3(side * 17.6, 49.5, -3.5);
-      const l1 = 25, l2 = 23;
-      const dv = wrist.clone().sub(sh);
-      const d = THREE.MathUtils.clamp(dv.length(), 5, l1 + l2 - 0.5);
-      dv.normalize();
-      const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
-      const h = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
-      const pole = new THREE.Vector3(side, -0.1, -0.7);
-      pole.addScaledVector(dv, -pole.dot(dv)).normalize();
-      const elbow = sh.clone().addScaledVector(dv, a).addScaledVector(pole, h);
-      const wr = sh.clone().addScaledVector(dv, d);
-      m.uArmS.value[i].set(sh.x, sh.y, sh.z, 4.5);
-      m.uArmE.value[i].set(elbow.x, elbow.y, elbow.z, 3.5);
-      m.uArmW.value[i].set(wr.x, wr.y, wr.z, 2.5);
-      const zAx = nrm.clone().negate();
-      const xAx = new THREE.Vector3().crossVectors(yAx, zAx);
-      if (xAx.dot(new THREE.Vector3(0, 1, 0)) * side < 0) xAx.negate();
-      (m.uHandMM.value[i] as THREE.Matrix3).set(xAx.x, xAx.y, xAx.z, yAx.x, yAx.y, yAx.z, zAx.x, zAx.y, zAx.z);
-    };
-    const big = THREE.MathUtils.smoothstep(w, 14, 30);
-    const top = THREE.MathUtils.lerp(24, bc.y + br.y * 0.45, big);
-    const low = THREE.MathUtils.lerp(9, bc.y - br.y * 0.55, big);
-    handsOn(1, top, 4, new THREE.Vector3(-1, -0.25, 0), 0);
-    handsOn(-1, low, -5, new THREE.Vector3(1, 0.35, 0), 1);
-
-    const breathe = Math.sin(this.t * 0.9) * 0.02;
-    const look = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.26 + breathe, 0.45, 0.04));
-    (m.uHeadMM.value as THREE.Matrix3).setFromMatrix4(look).transpose();
+    const g = this.bellyBaby.group;
+    g.quaternion.copy(qBreech).slerp(qHeadDown, THREE.MathUtils.smoothstep(w, 25, 33));
+    g.position.copy(uc);
+    g.scale.setScalar(fs);
   }
 
   private updateScan(w: number, stage: number) {

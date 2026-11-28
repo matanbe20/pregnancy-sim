@@ -18,6 +18,12 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
+// per-pixel threshold for dissolving one fetus model into another; every shader that draws a fetus uses the
+// same one, so the outgoing and incoming models cover complementary pixels
+float fadeNoise() {
+  return fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+}
+
 float noise3(vec3 x) {
   vec3 i = floor(x);
   vec3 f = fract(x);

@@ -39,13 +39,29 @@ URL options for development and checks:
 | `src/gl/FetusRig.ts` | Solves the fetal skeleton for a week (continuous) plus the movement of the moment (kicks, thumb sucking, yawns, startles, breathing, heartbeat), and writes the uniforms. Proportions are in `growth()`: the head radius is a real head/CRL ratio and the head is solved to match; everything is then scaled so the crown-rump length (greatest length of head and trunk) is 1 |
 | `src/gl/shaders/fetus.glsl` | The fetus as an SDF skinned over that skeleton (head and face, torso, limbs, hands with fingers, feet), bones for the 2D scan, and skin colour (translucency, vessels, dark eyes early, vernix, hair late) |
 | `src/gl/shaders/sac.glsl` | Cord (four quadratic béziers, each with its own bounding sphere), placenta, yolk sac, membranes |
-| `src/gl/shaders/womb.frag.glsl` | Inside the womb: ray-marched fetus or, before week 4.2, the egg / fertilisation / blastocyst; natural colour and HD ultrasound looks |
-| `src/gl/shaders/mother.frag.glsl` | The belly view: a faceless figurine whose belly is the uterus inflated; the x-ray slider shows the uterus and the fetus inside at real size (head down from about week 32) |
+| `src/gl/shaders/womb.frag.glsl` | Inside the womb: the sac, cord, placenta and yolk sac, plus the ray-marched embryo until week 6.5 (or, before week 4.2, the egg / fertilisation / blastocyst); natural colour and HD ultrasound looks |
+| `src/gl/BabyModels.ts` | The baby meshes (one per stage, in `public/models/`): loading, normalising to crown-rump = 1 facing +Z, and finding the navel for the cord |
+| `src/gl/SceneMeshes.ts` | Which baby model is on screen and the dissolve to the next (`BabySwitch`); the baby mesh layers; the mother with the uterus shown through her skin (`MotherLayer`) |
+| `src/gl/shaders/baby.*.glsl` | The baby mesh lit to match the womb (natural and HD), or inside the belly |
+| `src/gl/shaders/mother.*.glsl` | The mother mesh: the bump squashed or grown to the week's uterus in the vertex shader; the x-ray fades her skin over the uterus |
+| `src/gl/shaders/uterus.frag.glsl`, `bellyBg.frag.glsl` | The uterus walls in the x-ray window; the belly view's backdrop |
 | `src/gl/shaders/us2d.frag.glsl` | Classic 2D B-mode: a fan-shaped slice through the same model with speckle, bone echoes and acoustic shadows; presets for profile, head (BPD) and heart |
 | `src/gl/Engine.ts` | Renderer, camera framing for the visible part of the screen, per-view uniforms (sac sizes by week, cord path, mother's belly and arms, scan plane) |
 | `src/main.ts` | UI: date entry, week panel, slider, views, heartbeat sound, snapshot, scan overlay |
 
-## Anatomy calibration
+## Models (Meshy)
+
+The baby from week 6.5 on and the mother are meshes generated with Meshy: a reference image first (nano-banana-2), then image-to-3D (meshy-7.1 geometry, meshy-7 textures at 2K). The reference images are in `art/ref-*.webp`; the full-size downloads go in `art/raw/` (not in git, about 190 MB).
+
+- **Stages:** weeks 7, 9, 12, 16, 20, 24, 32 and 38 (`BABY_STAGES`). Each week shows the nearest model; when the slider crosses halfway to the next, the two dissolve into each other over 0.7 s (complementary per-pixel noise, `fadeNoise()`). Before week 6.5 the ray-marched embryo stays, and it dissolves into the first model the same way. While a model is still downloading, the previous one (or the ray-marched baby) stays on screen.
+- **Shrinking for the web:** `npx gltf-transform optimize art/raw/X.glb public/models/X.glb --compress meshopt --texture-compress webp --texture-size 1024 --simplify-ratio 0.2 --simplify-error 0.0004` (the mother: texture 2048, error 0.0003; the heavy week 32/38 files: ratio 0.05). About 50–80 k triangles and 0.4–1 MB each, 4.8 MB in all.
+- **Normalising:** Meshy outputs face +Z with the head up. The model's height is taken as the crown-rump length. The navel is found by a ray from the back through the trunk at 38% of the height (42% for week 7), so the folded limbs in front don't get in the way.
+- **The mother** is modelled at about week 32. Her bump is squashed toward a flat belly line or pushed further out to sit 3.4 cm in front of the week's uterus (`MotherLayer.update`). The constants (flat line, bump footprint, pubic bone height) were measured on this model; a new model needs them measured again (`art/measure.html`).
+- **Belly view drawing order:** backdrop, her silhouette into the stencil, the uterus walls and the baby (only inside the stencil), then a depth clear and her, so nothing inside her shows through except where the x-ray fades her skin.
+- **Checking:** `art/lineup.html` shows every stage normalised, with navel, crown and rump markers; `art/preview.html` turns a raw download around.
+- The 2D scan still uses the ray-marched baby.
+
+## Anatomy calibration (the ray-marched baby, still used for the scan and the first weeks)
 
 Checked against reference 3D renders and Carnegie-stage embryo photos for each age. Things that matter:
 
@@ -80,4 +96,5 @@ Checked against reference 3D renders and Carnegie-stage embryo photos for each a
 
 - Not checked on a real phone; the governor should lower the resolution there.
 - The placenta in the womb view is a plain lobed disc.
-- The mother figurine is deliberately faceless (a figurine look).
+- The baby meshes don't move their limbs (no kicks or thumb sucking); they only float, sway and breathe.
+- The scan's baby (ray-marched) doesn't match the 3D model's pose.

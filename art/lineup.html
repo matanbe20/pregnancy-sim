@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Baby lineup</title>
+<style>
+  html, body { margin: 0; background: #222; color: #eee; font: 11px system-ui; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<script type="module">
+// All baby stages normalised the way the app does it: rows = front (+Z), side (+X), back (-Z).
+// Markers: navel (green) with its direction, crown (red), rump (blue).
+import * as THREE from 'three';
+import { loadBaby, BABY_STAGES } from '/src/gl/BabyModels.ts';
+
+const W = 800, H = 600, N = BABY_STAGES.length, VW = W / N, VH = H / 3;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(W, H);
+renderer.setScissorTest(true);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const views = [[0, 0, 1], [1, 0, 0], [0, 0, -1]];
+
+const babies = await Promise.all(BABY_STAGES.map(s => loadBaby(s)));
+window.measures = babies.map(b => ({ w: b.week, crlRaw: +b.crlRaw.toFixed(3), navel: b.navel.toArray().map(v => +v.toFixed(3)), navelDir: b.navelDir.toArray().map(v => +v.toFixed(2)), extent: +b.extent.toFixed(3) }));
+babies.forEach((b, i) => {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x303038);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2.2));
+  const mesh = new THREE.Mesh(b.geometry, new THREE.MeshStandardMaterial({ map: b.map, roughness: 0.7 }));
+  scene.add(mesh);
+  const dot = (p, c) => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.03), new THREE.MeshBasicMaterial({ color: c, depthTest: false })); m.position.copy(p); m.renderOrder = 9; scene.add(m); };
+  dot(b.navel, 0x30ff60);
+  dot(b.navel.clone().addScaledVector(b.navelDir, 0.15), 0x106020);
+  dot(new THREE.Vector3(0, 0.5, 0), 0xff3030);
+  dot(new THREE.Vector3(0, -0.5, 0), 0x3080ff);
+  views.forEach((v, r) => {
+    const cam = new THREE.OrthographicCamera(-0.62, 0.62, 0.62 * VH / VW, -0.62 * VH / VW, 0.01, 20);
+    const s = Math.max(1, 0.62 / (0.62 * VH / VW));
+    cam.left = -0.62 * s * VW / VH; cam.right = 0.62 * s * VW / VH; cam.top = 0.62 * s; cam.bottom = -0.62 * s;
+    cam.updateProjectionMatrix();
+    cam.position.set(...v).multiplyScalar(5);
+    cam.lookAt(0, 0, 0);
+    const x = i * VW, y = (2 - r) * VH;
+    renderer.setViewport(x, y, VW, VH);
+    renderer.setScissor(x, y, VW, VH);
+    renderer.render(scene, cam);
+  });
+});
+document.body.dataset.ready = '1';
+</script>
+</body>
+</html>

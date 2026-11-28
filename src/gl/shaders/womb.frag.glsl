@@ -14,6 +14,7 @@ uniform vec3 uLight;
 uniform float uHigh;      // 1 = soft shadows and more AO samples
 uniform float uDebug;     // 1 shadow, 2 AO, 3 translucency, 4 normal
 uniform float uPixAng;    // angle covered by one pixel, so the hit threshold matches the resolution
+uniform vec2 uFetusVis;   // the ray-marched fetus draws where lo <= fadeNoise() < hi (the meshes take over from week 6.5)
 
 #define ID_FETUS 1.0
 #define ID_CORD 2.0
@@ -110,9 +111,11 @@ float mapEarly(vec3 p, out float id) {
 }
 
 #else
+bool fetusHere;
+
 float mapMain(vec3 p, out float id) {
   id = ID_FETUS;
-  float d = mapFetus(p);
+  float d = fetusHere ? mapFetus(p) : 1e3;
   if (uCordBound.w > 0.0 && length(p - uCordBound.xyz) - uCordBound.w < d) {
     float s;
     float c = sdCord(p, s);
@@ -210,6 +213,10 @@ vec3 shadeWall(vec3 p, vec3 rd, out float lum) {
 }
 
 void main() {
+#if !EARLY
+  float fn = fadeNoise();
+  fetusHere = fn >= uFetusVis.x && fn < uFetusVis.y;
+#endif
   vec2 ndc = vUv * 2.0 - 1.0;
   vec4 vp = uProjInv * vec4(ndc, 1.0, 1.0);
   vec3 rd = normalize((uCamWorld * vec4(vp.xyz / vp.w, 0.0)).xyz);

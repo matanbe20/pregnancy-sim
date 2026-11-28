@@ -142,13 +142,14 @@ export interface RigState {
   centre: THREE.Vector3;
   extent: number;         // rough radius of the curled body
   activity: number;       // how busy the baby is right now, for the UI
+  rot: THREE.Quaternion;  // the whole-body drift, for the meshes
 }
 
 export class FetusRig {
   readonly u = makeFetusUniforms();
   readonly state: RigState = {
     heartPulse: 0, bpm: 140, navel: V(), navelDir: V(0, 0, 1), headCentre: V(), headR: 0.2,
-    crown: V(), rump: V(), centre: V(), extent: 0.5, activity: 0,
+    crown: V(), rump: V(), centre: V(), extent: 0.5, activity: 0, rot: new THREE.Quaternion(),
   };
   /** extra whole-body drift; the womb view lets an early embryo float, the belly view holds it still */
   drift = 1;
@@ -480,6 +481,7 @@ export class FetusRig {
     st.rump.copy(tp(rumpPt));
     st.centre.copy(tp(bc));
     st.extent = br * k;
+    st.rot.copy(rot);
     void R3;
   }
 }

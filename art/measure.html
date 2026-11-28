@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Measure model</title>
+<style>
+  html, body { margin: 0; background: #222; color: #eee; font: 12px system-ui; overflow: hidden; }
+  #info { position: fixed; top: 4px; left: 6px; pointer-events: none; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<div id="info"></div>
+<script type="module">
+// Click points on a model from four sides; each click logs the surface point (model space) to window.picks.
+// ?m=baby-w24
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+
+const name = new URLSearchParams(location.search).get('m') || 'baby-w24';
+const W = 800, H = 600, VW = W / 2, VH = H / 2;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(W, H);
+renderer.setScissorTest(true);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x303038);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2));
+const dl = new THREE.DirectionalLight(0xffffff, 1.5);
+dl.position.set(1, 2, 3);
+scene.add(dl);
+scene.add(new THREE.AxesHelper(0.6));
+
+const views = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [0, 1, 0.001]]; // front (+Z), right (+X), back, top
+const cams = views.map(() => new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 20));
+const markers = new THREE.Group();
+scene.add(markers);
+window.picks = [];
+const colors = [0xff3030, 0x3080ff, 0x30ff60, 0xffff30, 0xff30ff];
+let model;
+
+const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
+loader.load(`/models/${name}.glb`, g => {
+  model = g.scene;
+  scene.add(model);
+  const box = new THREE.Box3().setFromObject(model);
+  const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+  const r = s.length() * 0.55;
+  cams.forEach((cam, i) => {
+    const d = new THREE.Vector3(...views[i]).normalize();
+    cam.position.copy(c).addScaledVector(d, 5);
+    cam.up.set(0, i === 3 ? 0 : 1, i === 3 ? -1 : 0);
+    cam.lookAt(c);
+    const a = VW / VH;
+    cam.left = -r * a; cam.right = r * a; cam.top = r; cam.bottom = -r;
+    cam.updateProjectionMatrix();
+  });
+  window.bbox = { min: box.min.toArray(), max: box.max.toArray() };
+  document.getElementById('info').textContent = `${name}  bbox ${box.min.toArray().map(v => v.toFixed(3))} .. ${box.max.toArray().map(v => v.toFixed(3))}   views: front(+Z) right(+X) / back(-Z) top`;
+  draw();
+});
+
+function draw() {
+  cams.forEach((cam, i) => {
+    const x = (i % 2) * VW, y = (1 - Math.floor(i / 2)) * VH;
+    renderer.setViewport(x, y, VW, VH);
+    renderer.setScissor(x, y, VW, VH);
+    renderer.render(scene, cam);
+  });
+}
+
+renderer.domElement.addEventListener('click', e => {
+  if (!model) return;
+  const col = e.clientX >= VW ? 1 : 0, row = e.clientY >= VH ? 1 : 0;
+  const cam = cams[row * 2 + col];
+  const nx = ((e.clientX - col * VW) / VW) * 2 - 1, ny = -(((e.clientY - row * VH) / VH) * 2 - 1);
+  const rc = new THREE.Raycaster();
+  rc.setFromCamera(new THREE.Vector2(nx, ny), cam);
+  const hit = rc.intersectObject(model, true)[0];
+  if (!hit) return;
+  const p = hit.point;
+  window.picks.push(p.toArray().map(v => +v.toFixed(4)));
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.025), new THREE.MeshBasicMaterial({ color: colors[(window.picks.length - 1) % colors.length], depthTest: false }));
+  m.renderOrder = 9;
+  m.position.copy(p);
+  markers.add(m);
+  draw();
+});
+window.undo = () => { window.picks.pop(); markers.remove(markers.children[markers.children.length - 1]); draw(); };
+window.addPoint = (x, y, z, c = 0xffffff) => {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.02), new THREE.MeshBasicMaterial({ color: c, depthTest: false }));
+  m.renderOrder = 9; m.position.set(x, y, z); markers.add(m); draw();
+};
+</script>
+</body>
+</html>

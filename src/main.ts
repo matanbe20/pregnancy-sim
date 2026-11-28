@@ -270,6 +270,8 @@ function fmtScale(cm: number) {
 }
 let hudTick = 0;
 engine.onFrame = () => {
+  // the mother's model may still be on its way when the belly view first opens
+  document.body.classList.toggle('gl-loading', engine.waitingForModel);
   const info = engine.info;
   const hr = $('hr');
   const showHr = view !== 'belly' && info.stage === 3 && viewWeek >= 5.7;
