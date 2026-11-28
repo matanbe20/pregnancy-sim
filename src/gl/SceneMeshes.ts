@@ -126,13 +126,15 @@ export class BabyLayer {
   }
 }
 
-// The mother model as generated: 1.903 units tall, pubic bone at y = -0.08, belly toward +z
+// The mother model as generated: 1.903 units tall, pubic bone at y = -0.08, standing turned about 20° to her
+// left. Measured along her own facing direction (v forward, u across): a flat belly's front line, and the bump.
 const MOTHER_CM = 165 / 1.903;
 const PUBIS_Y = -0.08;
-/** Front of a flat belly, and the front of the bump as modelled, in model units */
-const FLAT = new THREE.Vector2(0.088, 0.06);
+const FACING = 0.35;
+const FLAT = new THREE.Vector2(0.1, 0.03);
 const BUMP_Y = 0.13;
-const BUMP_FRONT = 0.24;
+const BUMP_U = 0.025;
+const BUMP_FRONT = 0.261;
 
 /** The mother (drawn last, after a depth clear) and the uterus shown through her skin. */
 export class MotherLayer {
@@ -154,12 +156,15 @@ export class MotherLayer {
       uKey: { value: new THREE.Vector3(0.65, 0.75, 0.9) },
       uUterusC: { value: new THREE.Vector3() },
       uUterusR: { value: new THREE.Vector3(1, 1, 1) },
+      // world → uterus axes (the uterus turns with her)
+      uUterusM: { value: new THREE.Matrix3() },
       uXray: { value: 0.65 },
       uBump: { value: 1 },
+      uFace: { value: new THREE.Vector2(Math.sin(FACING), Math.cos(FACING)) },
       uFlat: { value: FLAT.clone() },
-      // wide enough for the bump's flanks (it leans a little to her left); the arms hang behind the flat
-      // belly line, so they're never moved
-      uFoot: { value: new THREE.Vector3(0.125, 0.22, 0.32) },
+      // the whole bump, flanks included; the arms hang behind the flat belly line, so they're never moved,
+      // and it stops below the breasts
+      uFoot: { value: new THREE.Vector4(0.15, 0.21, BUMP_U, 0.24) },
       uPlacDir: { value: new THREE.Vector3(0, 0.7, -0.7).normalize() },
     };
     const geo = new THREE.BufferGeometry();
@@ -224,20 +229,28 @@ export class MotherLayer {
     return !!this.u.map.value;
   }
 
+  /** Her turn, for whatever sits inside her (the uterus and the baby turn with her). */
+  readonly facing = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), FACING);
+
   /**
-   * Fit her to the uterus of the week: the bump's front sits a few cm in front of the uterus
-   * (skin, fat and the uterine wall), squashed flat early on and pushed further out at term.
+   * Fit her to the uterus of the week. The uterus is given in her own frame (cm; x across, y up, z forward
+   * from the pubic bone); returns its centre in the scene. The bump's front sits a few cm in front of the
+   * uterus (skin, fat and the uterine wall), squashed flat early on and pushed further out at term.
    */
-  update(uc: THREE.Vector3, ur: THREE.Vector3, xray: number) {
+  update(ucLocal: THREE.Vector3, ur: THREE.Vector3, xray: number) {
+    const uc = ucLocal.clone().add(new THREE.Vector3(BUMP_U * MOTHER_CM, 0, 0)).applyQuaternion(this.facing);
     (this.u.uUterusC.value as THREE.Vector3).copy(uc);
     (this.u.uUterusR.value as THREE.Vector3).copy(ur);
+    (this.u.uUterusM.value as THREE.Matrix3).setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(this.facing.clone().invert()));
     this.u.uXray.value = xray;
-    const front = (uc.z + ur.z + 3.4) / MOTHER_CM;
+    const front = (ucLocal.z + ur.z + 3.4) / MOTHER_CM;
     const flat = FLAT.x + FLAT.y * BUMP_Y;
     this.u.uBump.value = THREE.MathUtils.clamp((front - flat) / (BUMP_FRONT - flat), 0, 2);
     for (const m of [this.uterusBack, this.uterusFront]) {
       m.position.copy(uc);
+      m.quaternion.copy(this.facing);
       m.scale.copy(ur);
     }
+    return uc;
   }
 }

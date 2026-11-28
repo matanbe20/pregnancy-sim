@@ -8,6 +8,7 @@ uniform sampler2D map;
 uniform vec3 uKey;
 uniform vec3 uUterusC;
 uniform vec3 uUterusR;
+uniform mat3 uUterusM;    // world → uterus axes
 uniform float uXray;
 
 void main() {
@@ -32,11 +33,13 @@ void main() {
   float a = 1.0;
   if (uXray > 0.001) {
     float t = length(vPos - cameraPosition);
-    vec2 ut = iEllipsoid(cameraPosition, rd, uUterusC, uUterusR);
+    vec3 ro = uUterusM * (cameraPosition - uUterusC);
+    vec3 rl = uUterusM * rd;
+    vec2 ut = iEllipsoid(ro, rl, vec3(0.0), uUterusR);
     if (ut.y > t) {
-      vec3 pu = cameraPosition + rd * max(ut.x, t);
-      vec3 un = normalize((pu - uUterusC) / (uUterusR * uUterusR));
-      float ufre = pow(1.0 - abs(dot(un, rd)), 2.0);
+      vec3 pu = ro + rl * max(ut.x, t);
+      vec3 un = normalize(pu / (uUterusR * uUterusR));
+      float ufre = pow(1.0 - abs(dot(un, rl)), 2.0);
       float skinA = mix(1.0, 0.12 + 0.6 * fre, uXray);
       a = mix(1.0, skinA, smoothstep(0.0, 0.25, 1.0 - ufre * 0.9));
     }

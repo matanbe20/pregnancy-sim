@@ -581,15 +581,15 @@ export class Engine {
     const rx = ry * THREE.MathUtils.lerp(0.66, 0.76, s);
     const rz = ry * THREE.MathUtils.lerp(0.45, 0.78, s);
     const drop = lin(w, [[36, 0], [39, 2]]);
-    const uc = new THREE.Vector3(0, 1.5 - drop + ry, -6 + rz);
-    this.mother.update(uc, new THREE.Vector3(rx, ry, rz), this.xray);
+    // in her own frame (she stands a little turned); the layer turns it into the scene
+    const uc = this.mother.update(new THREE.Vector3(0, 1.5 - drop + ry, -6 + rz), new THREE.Vector3(rx, ry, rz), this.xray);
 
     // the baby at its real size: head up early, head down from about week 32
     const fs = Math.min(crlCm(Math.max(w, 4.2)), Lu * 0.95);
     const qBreech = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.15, Math.PI + 0.5, 0));
     const qHeadDown = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI - 0.25, 0.35, 0));
     const g = this.bellyBaby.group;
-    g.quaternion.copy(qBreech).slerp(qHeadDown, THREE.MathUtils.smoothstep(w, 25, 33));
+    g.quaternion.copy(qBreech).slerp(qHeadDown, THREE.MathUtils.smoothstep(w, 25, 33)).premultiply(this.mother.facing);
     g.position.copy(uc);
     g.scale.setScalar(fs);
   }
