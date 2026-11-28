@@ -12,7 +12,9 @@ void main() {
   vec3 p = position;
   vec3 n = normal;
   float zf = uFlat.x + uFlat.y * p.y;
-  float r2 = pow((p.y - uFoot.x) / uFoot.y, 2.0) + pow(p.x / uFoot.z, 2.0);
+  // squares by multiplying: pow() of a negative number is undefined in GLSL (it left her right side untouched)
+  vec2 f = vec2((p.y - uFoot.x) / uFoot.y, p.x / uFoot.z);
+  float r2 = dot(f, f);
   float mask = 1.0 - smoothstep(0.55, 1.0, r2);
   if (p.z > zf && mask > 0.0) {
     float s = mix(1.0, uBump, mask);

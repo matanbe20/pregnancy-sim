@@ -74,7 +74,8 @@ float sdHeadLocal(vec3 q) {
   if (fd > 0.05) {
     // on the side of the skull, wherever the ear sits (lower down early on)
     float ey = -0.24 - uP0.z;
-    float ex = 0.88 * sqrt(max(0.04, 1.0 - pow((ey - 0.1) / 0.92, 2.0) - 0.0016)) - 0.03;
+    float ek = (ey - 0.1) / 0.92;
+    float ex = 0.88 * sqrt(max(0.04, 1.0 - ek * ek - 0.0016)) - 0.03;
     vec3 qe = qs - vec3(ex, ey, -0.12);
     qe.yz = mat2(0.94, -0.34, 0.34, 0.94) * qe.yz;
     float ear = sdEllipsoid(qe, vec3(0.085, 0.19, 0.13) * fd);

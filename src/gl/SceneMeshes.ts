@@ -157,7 +157,9 @@ export class MotherLayer {
       uXray: { value: 0.65 },
       uBump: { value: 1 },
       uFlat: { value: FLAT.clone() },
-      uFoot: { value: new THREE.Vector3(BUMP_Y, 0.2, 0.17) },
+      // wide enough for the bump's flanks (it leans a little to her left); the arms hang behind the flat
+      // belly line, so they're never moved
+      uFoot: { value: new THREE.Vector3(0.125, 0.22, 0.32) },
       uPlacDir: { value: new THREE.Vector3(0, 0.7, -0.7).normalize() },
     };
     const geo = new THREE.BufferGeometry();
